@@ -1579,6 +1579,7 @@ class SimRelay(asyncio.DatagramProtocol):
         self.track_sent_to = None
         self.track_task: asyncio.Task | None = None
         self.wake = asyncio.Event()
+        self.write_times: list[float] = []
 
     def datagram_received(self, data: bytes, addr) -> None:
         kind = data[:1]
@@ -1611,6 +1612,10 @@ class SimRelay(asyncio.DatagramProtocol):
                 if len(self.frame) == 41:
                     rpm, _boost, gear, kmh = struct.unpack_from("<ffbH", self.frame, 1)
                     text += f" | last frame rpm {rpm:.0f} gear {gear} {kmh} km/h"
+                if self.write_times:   # frames that reached the board, and how long each took
+                    w = sorted(self.write_times)
+                    text += f" | sent {len(w)}, {w[len(w) // 2] * 1000:.0f} ms typical, {w[-1] * 1000:.0f} ms slowest"
+                    self.write_times = []
                 log_line("sim", text)
             self.counts, self.counts_at = {}, now
         key = kind.decode("ascii", "replace") + ("" if kind != b"S" or len(data) == 41 else f"({len(data)})")
@@ -1652,7 +1657,11 @@ class SimRelay(asyncio.DatagramProtocol):
             self.track_task = asyncio.create_task(send_track(self.track))
         if not self.frame_sent:
             self.frame_sent = True
-            await write_cmd(self.frame)
+            # Acknowledged: unacknowledged frames at 30 a second queued up faster than the link
+            # delivered them, so the screens fell seconds behind. Now frames that arrive meanwhile are skipped.
+            t = time.monotonic()
+            await write_cmd(self.frame, confirm=True)
+            self.write_times.append(time.monotonic() - t)
         if not self.race_sent:
             self.race_sent = True
             await write_cmd(self.race)

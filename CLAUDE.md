@@ -148,6 +148,11 @@ arduino-cli compile --upload -p COMx --fqbn "esp32:esp32:esp32s3:FlashSize=16M,P
     end and start the task: the helper sends the real matchup again.
   - `design/fantasy_styles/preview` redraws the pictures with the real fonts (Pillow). It mirrors the
     C++ by hand, so change both together.
+- **Racing frames are acknowledged writes (2026-11-22).** The game sends 30 `S` frames a second, but the link
+  delivers about 10, so unacknowledged frames queued in Windows and the screens fell seconds behind. `SimRelay`
+  now waits for each ack and skips frames that arrive meanwhile. Measured while driving: about 10 frames a second,
+  93 ms typical, 250 ms slowest (the 5 s `[sim]` log line shows `sent N, ... ms`). The owner said it's much better.
+  A shorter connection interval requested by the board might raise the rate (not tried).
 - **Claude and music come before the racing pages (2026-11-14).** The owner asked for it: `simYields()` hands the
   screens and LED back while Claude is W / A / Y or music is playing (paused doesn't count), and the game's next
   frame after takes them again. Seen on the board with Claude working during a test drive.
