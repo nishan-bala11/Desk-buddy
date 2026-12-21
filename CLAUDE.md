@@ -292,6 +292,11 @@ arduino-cli compile --upload -p COMx --fqbn "esp32:esp32:esp32s3:FlashSize=16M,P
   shows as `W`, not `D` (`background_running`: a start with no `<task-id>` finish note and no `TaskStop`; one with
   neither is ignored after an hour). `pc/test_background.py` checks it. Seen live: the board got `W` for the chat
   for the whole minute a background task ran.
+- Regular Claude chats (not Claude Code) fire no hooks, so a prompt run there left the board on "Done" (2026-12-20).
+  Checked: no claude.exe process, transcript or hook belonged to it. The owner's case is Roblox Studio through the
+  app's `StudioMCP.exe` connector, so `StudioWatcher` treats its read / write byte counts moving as Claude working,
+  until `STUDIO_IDLE_SECONDS` (90) after the last change (`shown_claude_state()` feeds the LED and the `U` status).
+  Confirmed on the board. Other regular chats still don't show; prompts from the Code tab always do.
 - Bluetooth drops: on 2026-11-15 the link dropped about once a minute while the racing sim streamed, and about once
   in 10 minutes otherwise. Wireless updates failed then; USB worked. Cause not found. A failed reconnect is
   logged as `[helper] reconnect failed: ...`.

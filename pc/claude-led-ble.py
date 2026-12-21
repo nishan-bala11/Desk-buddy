@@ -105,6 +105,8 @@ LR_BUSY_IO = 10_000_000          # bytes/s written/sent; idle ~20 KB/s, scrollin
 LR_BUSY_GPU = 30.0               # % GPU compute (Denoise and other AI tools run here, ~90%)
 LR_WINDOW_SECONDS = 5            # average over this long, so short blips don't count
 LR_IDLE_SECONDS = 8              # must stay quiet this long before it counts as finished
+STUDIO_MCP_EXE = "studiomcp.exe"   # Roblox Studio's connector: a regular Claude chat using it fires no hooks
+STUDIO_IDLE_SECONDS = 90         # Claude thinks between Studio tool calls: working until this long after the last
 
 # Media
 PAUSED_TO_EYES_SECONDS = 30      # paused this long -> buddy goes back to its eyes
@@ -278,6 +280,35 @@ class GpuSampler:
             if "engtype_compute" in name and any(tag in name for tag in tags):
                 total += items[i].FmtValue.doubleValue
         return total
+
+
+class StudioWatcher:
+    """Claude working through Roblox Studio's connector from a regular chat (no hooks there): each tool call
+    is a request the connector reads, so its read / write byte counts move.
+    shortcut: shows working up to STUDIO_IDLE_SECONDS after Claude really finished; a hook-based signal would be exact."""
+
+    def __init__(self) -> None:
+        self.total = -1
+        self.last_busy = 0.0
+
+    def poll(self) -> None:
+        total = 0
+        for p in psutil.process_iter(["name"]):
+            if (p.info["name"] or "").lower() == STUDIO_MCP_EXE:
+                try:
+                    c = p.io_counters()
+                    total += c.read_bytes + c.write_bytes
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+        if self.total >= 0 and total > self.total:
+            self.last_busy = time.monotonic()
+        self.total = total
+
+    def working(self) -> bool:
+        return time.monotonic() - self.last_busy < STUDIO_IDLE_SECONDS
+
+
+studio = StudioWatcher()
 
 
 class LightroomWatcher:
@@ -1105,7 +1136,7 @@ class ScreenFeed:
         now = datetime.now()
         if (now.hour, now.minute) != self.clock_sent and await write_cmd(clock_msg(now)):
             self.clock_sent = (now.hour, now.minute)
-        status = claude_state if claude_open else b"O"
+        status = shown_claude_state()
         c = self.claude
         path = transcript or await asyncio.to_thread(self.latest_transcript)
         await asyncio.to_thread(c.scan, path)
@@ -1746,8 +1777,15 @@ async def send_track(data: bytes) -> None:
             sim.track_sent_to = None   # try again next time
 
 
+def shown_claude_state() -> bytes:
+    """Claude's state for the LED and screens: a regular chat working in Roblox Studio counts as working."""
+    if not claude_open:
+        return b"O"
+    return b"W" if claude_state == b"D" and studio.working() else claude_state
+
+
 def combined_color() -> bytes:
-    claude = claude_state if claude_open else b"O"
+    claude = shown_claude_state()
     if claude == b"A":
         return b"A"
     if claude == b"D" and time.monotonic() < ask_until:
@@ -1964,6 +2002,7 @@ async def _watch_once(lightroom: LightroomWatcher) -> None:
                 pass
 
     await asyncio.to_thread(lightroom.poll)
+    await asyncio.to_thread(studio.poll)
     await refresh()
     await clear_claude_extras()
     await solidworks.poll()
